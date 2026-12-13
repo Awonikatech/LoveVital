@@ -22,14 +22,16 @@ function Hero({ banners }: { banners: Banner[] }) {
   if (!n) return null;
   const b = banners[i];
   return (
-    <section className="relative overflow-hidden bg-gradient-to-b from-ivory-200 via-ivory to-ivory" aria-roledescription="carousel" aria-label="Featured"
+    <section className="relative isolate overflow-hidden bg-ivory-200" aria-roledescription="carousel" aria-label="Featured"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-      <svg aria-hidden className="pointer-events-none absolute -left-40 top-1/2 h-[900px] w-[900px] -translate-y-1/2 text-gold-300/25" viewBox="0 0 200 200">
-        {Array.from({ length: 24 }).map((_, k) => <ellipse key={k} cx="100" cy="40" rx="9" ry="34" fill="none" stroke="currentColor" strokeWidth=".4" transform={`rotate(${k * 15} 100 100)`} />)}
-        <circle cx="100" cy="100" r="96" fill="none" stroke="currentColor" strokeWidth=".4" /><circle cx="100" cy="100" r="62" fill="none" stroke="currentColor" strokeWidth=".4" />
-      </svg>
-      <div className="container-site relative grid items-center gap-10 py-10 md:grid-cols-[1fr_auto] md:py-16 lg:gap-20">
-        <div key={b.id} className="hero-reveal order-2 max-w-xl md:order-1">
+      <div className="pointer-events-none absolute inset-0 -z-20" aria-hidden="true">
+        {banners.map((bn, k) => (
+          <img key={bn.id} src={bn.image_url} alt="" className={cn("absolute inset-0 h-full w-full object-cover object-[75%_center] transition-opacity duration-1000 md:object-center", k === i ? "opacity-100" : "opacity-0")} />
+        ))}
+      </div>
+      <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-r from-ivory/95 via-ivory/80 to-ivory/30 md:from-ivory/95 md:via-ivory/50 md:to-transparent" aria-hidden="true" />
+      <div className="container-site relative flex min-h-[560px] items-center py-16 sm:min-h-[600px] lg:min-h-[680px] lg:py-24">
+        <div key={b.id} className="hero-reveal max-w-xl">
           {b.eyebrow && <p className="text-[15px] text-gold-700">{b.eyebrow}</p>}
           <h1 className="mt-3 text-[44px] leading-[1.04] sm:text-[60px] lg:text-[76px]">{b.title}</h1>
           {b.subtitle && <p className="mt-5 max-w-md text-lg leading-8 text-kajal-700">{b.subtitle}</p>}
@@ -51,16 +53,6 @@ function Hero({ banners }: { banners: Banner[] }) {
               <button onClick={() => setI((i + 1) % n)} className="rounded-full border border-gold-300 p-2 text-gold-700 hover:bg-gold-50" aria-label="Next slide"><ChevronRight className="h-4 w-4" /></button>
             </div>
           )}
-        </div>
-        <div className="order-1 mx-auto md:order-2">
-          <div className="rounded-[999px_999px_28px_28px] bg-gradient-to-b from-gold-200 via-gold-500 to-gold-700 p-[3px] shadow-lift">
-            <div className="arch arch-frame relative h-[400px] w-[300px] bg-ivory-200 sm:h-[480px] sm:w-[360px] lg:h-[560px] lg:w-[420px]">
-              {banners.map((bn, k) => (
-                <img key={bn.id} src={bn.image_url} alt="" aria-hidden className={cn("absolute inset-0 h-full w-full object-cover transition-opacity duration-1000", k === i ? "opacity-100" : "opacity-0")}
-                  style={{ objectPosition: "85% 50%" }} />
-              ))}
-            </div>
-          </div>
         </div>
       </div>
     </section>

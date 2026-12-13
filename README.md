@@ -61,6 +61,9 @@ npm install
 npm run dev                                # http://localhost:5173 (proxies /api, /static, /media to :8000)
 ```
 
+If port 8000 is already used by another app, run LoveVital's API with `--port 8001` and set
+`VITE_PROXY_TARGET=http://127.0.0.1:8001` in the root `.env`. Vite reads this file for both development and preview.
+
 Useful commands:
 
 | Task | Command |
