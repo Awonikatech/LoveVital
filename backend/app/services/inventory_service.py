@@ -187,6 +187,8 @@ def sweep_expired(db: Session) -> int:
         order = db.scalar(select(Order).where(Order.id == oid).with_for_update())
         if not order or order.payment_status in ("paid",) or order.payment_method == "cod":
             continue
+        if order.payment_method == "upi_qr" and any(p.status == "qr_review" for p in order.payments):
+            continue  # Keep stock held while the store checks a submitted bank transaction.
         # Stock goes back on sale; the order stays payable and re-reserves stock if the customer retries.
         release(db, order, "expired")
         n += 1
@@ -194,12 +196,17 @@ def sweep_expired(db: Session) -> int:
     cutoff = now - timedelta(hours=settings.PENDING_ORDER_TTL_HOURS)
     stale = db.scalars(select(Order).where(Order.status == "payment_pending", Order.placed_at < cutoff).with_for_update()).all()
     for order in stale:
+        if order.payment_method == "upi_qr" and any(p.status == "qr_review" for p in order.payments):
+            continue
         release(db, order, "expired")
         order_service.transition(db, order, "cancelled", actor=None, note="Unpaid order closed automatically",
                                  actor_type="system", skip_side_effects=True)
         order.cancellation_reason = "Payment not completed"
         order.payment_status = "cancelled" if order.payment_status in ("pending", "failed") else order.payment_status
         order_service.reverse_coupon(db, order)
+        for payment in order.payments:
+            if payment.status == "qr_pending":
+                payment.status = "cancelled"
         n += 1
     db.commit()
     return n

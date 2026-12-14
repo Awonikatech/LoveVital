@@ -19,6 +19,21 @@ from app.services.serializers import order_detail, order_summary
 router = APIRouter(tags=["orders & payments"])
 
 
+class QrReferenceIn(BaseModel):
+    reference: str = Field(min_length=6, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+    order_key: str | None = None
+
+
+@router.post("/orders/{order_ref}/qr-payment", dependencies=[Depends(rate_limit("qr-payment", 10, 300))])
+def submit_qr_payment(order_ref: str, body: QrReferenceIn,
+                      user: User | None = Depends(get_current_user_optional), db: Session = Depends(get_db)):
+    from app.services.manual_payment_service import submit_reference
+    order = authorize_order(db, order_ref, user, body.order_key)
+    submit_reference(db, order, body.reference)
+    db.commit()
+    return _detail(order)
+
+
 def order_key(order: Order) -> str:
     """Capability token that lets a guest view/pay for their own order without an account."""
     return hmac_sha256_hex(settings.SECRET_KEY, f"order:{order.id}:{order.email}")[:32]
@@ -138,7 +153,7 @@ def my_returns(user: User = Depends(get_current_user), db: Session = Depends(get
 @router.get("/orders/{order_ref}/invoice", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 def invoice(order_ref: str, key: str | None = None, user: User | None = Depends(get_current_user_optional), db: Session = Depends(get_db)):
     order = authorize_order(db, order_ref, user, key)
-    if order.payment_status not in ("paid", "partially_refunded", "refunded") and order.payment_method != "cod":
+    if order.payment_status not in ("paid", "partially_refunded", "refunded", "refund_pending") and order.payment_method != "cod":
         raise ValidationFailed("Invoice is available once payment is confirmed")
     pdf = invoice_service.invoice_pdf(db, order)
     return Response(pdf, media_type="application/pdf",

@@ -58,7 +58,7 @@ export default function Orders() {
           { value: "", label: "Any payment status" }, { value: "paid", label: "Paid" }, { value: "pending", label: "Pending" }, { value: "failed", label: "Failed" },
           { value: "partially_refunded", label: "Partially refunded" }, { value: "refunded", label: "Refunded" }, { value: "cancelled", label: "Cancelled" }]} />
         <FilterSelect label="Payment method" value={f.payment_method} onChange={(v) => set({ payment_method: v })} options={[
-          { value: "", label: "Any method" }, { value: "razorpay", label: "Online (Razorpay)" }, { value: "cod", label: "Cash on delivery" }]} />
+          { value: "", label: "Any method" }, { value: "razorpay", label: "Online (Razorpay)" }, { value: "upi_qr", label: "UPI QR" }, { value: "cod", label: "Cash on delivery" }]} />
         <div className="flex items-center gap-1.5">
           <label className="sr-only" htmlFor="o-from">Placed from</label>
           <input id="o-from" type="date" className="input h-10 w-[150px] py-0 text-sm" value={f.date_from} max={f.date_to || undefined} onChange={(e) => set({ date_from: e.target.value })} />
@@ -91,7 +91,7 @@ export default function Orders() {
                     <Td><span className="block max-w-[200px] truncate text-kajal">{o.customer_name ?? "—"}</span><span className="block max-w-[200px] truncate text-xs text-kajal-400">{o.email}</span></Td>
                     <Td className="whitespace-nowrap">{date(o.placed_at, "long")}</Td>
                     <Td><StatusBadge status={o.status} /></Td>
-                    <Td className="whitespace-nowrap"><span className="mr-1.5 text-xs text-kajal-500">{o.payment_method === "cod" ? "COD" : "Online"}</span><StatusBadge status={o.payment_status} /></Td>
+                    <Td className="whitespace-nowrap"><span className="mr-1.5 text-xs text-kajal-500">{o.payment_method === "upi_qr" ? "UPI QR" : o.payment_method === "cod" ? "COD" : "Online"}</span><StatusBadge status={o.payment_status} /></Td>
                     <Td align="right">{o.item_count}</Td>
                     <Td align="right" className="font-medium text-kajal">{rupees(o.grand_total)}</Td>
                   </Tr>

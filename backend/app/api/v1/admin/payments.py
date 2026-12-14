@@ -4,7 +4,7 @@ Secrets are encrypted at rest and never returned — the API only reports whethe
 Leaving a secret blank on save keeps the stored one."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from app.core.security import encrypt_secret
 from app.integrations import razorpay_gateway as rzp
 from app.models import User
 from app.services.common import audit, get_setting, set_setting
+from app.services import payment_options
 
 router = APIRouter(prefix="/payment-gateway", tags=["admin: payments"])
 
@@ -40,6 +41,7 @@ def _view(db: Session) -> dict:
         "webhook_url": f"{settings.FRONTEND_URL.rstrip('/')}/api/v1/payments/razorpay/webhook",
         "webhook_events": ["payment.captured", "payment.failed", "refund.processed", "refund.failed"],
         "production": settings.is_production,
+        "options": payment_options.options(db),
     }
 
 
@@ -84,6 +86,44 @@ def _check(cfg: rzp.GatewayConfig) -> None:
 @router.get("")
 def get_gateway_settings(user: User = Depends(require_permission("settings:write")), db: Session = Depends(get_db)):
     return _view(db)
+
+
+class PaymentOptionsIn(BaseModel):
+    gateway_enabled: bool = True
+    cod_enabled: bool = True
+    qr_enabled: bool = False
+    qr_image_url: str = Field("", max_length=500)
+    qr_payee_name: str = Field("", max_length=120)
+
+
+@router.put("/options")
+def save_payment_options(body: PaymentOptionsIn, request: Request,
+                         user: User = Depends(require_permission("settings:write")), db: Session = Depends(get_db)):
+    from pathlib import Path
+    from app.api.v1.admin.products import BASE_DIR
+
+    data = body.model_dump()
+    url = body.qr_image_url
+    if url:
+        prefix = "/media/uploads/payment-qr/"
+        name = url.removeprefix(prefix)
+        if not url.startswith(prefix) or Path(name).name != name or not name \
+                or not (Path(BASE_DIR) / settings.MEDIA_DIR / "uploads" / "payment-qr" / name).is_file():
+            raise ValidationFailed("Upload a QR image using the payment settings uploader", code="invalid_qr_image")
+    if body.qr_enabled and not url:
+        raise ValidationFailed("Upload your payment QR image before enabling QR payments", code="qr_image_required")
+    data["qr_payee_name"] = body.qr_payee_name.strip()
+    set_setting(db, payment_options.SETTING_KEY, data)
+    audit(db, user, "settings.payment_options", "settings", payment_options.SETTING_KEY, data, request_ip(request))
+    db.commit()
+    return _view(db)
+
+
+@router.post("/qr-image", status_code=201)
+async def upload_qr_image(file: UploadFile = File(...), user: User = Depends(require_permission("settings:write"))):
+    from app.api.v1.admin.products import save_upload
+
+    return {"url": await save_upload(file, "payment-qr")}
 
 
 @router.put("")

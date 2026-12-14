@@ -94,7 +94,7 @@ class CheckoutValidateIn(BaseModel):
     email: EmailStr | None = None
     pin_code: str | None = None
     shipping_method_id: int | None = None
-    payment_method: Literal["razorpay", "cod"] = "razorpay"
+    payment_method: Literal["razorpay", "cod", "upi_qr"] = "razorpay"
     coupon_code: str | None = None
 
 
@@ -124,7 +124,7 @@ class CheckoutIn(BaseModel):
     gstin: str | None = Field(default=None, pattern=r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
     save_address: bool = False
     shipping_method_id: int | None = None
-    payment_method: Literal["razorpay", "cod"]
+    payment_method: Literal["razorpay", "cod", "upi_qr"]
     coupon_code: str | None = None
     customer_note: str | None = Field(default=None, max_length=500)
 

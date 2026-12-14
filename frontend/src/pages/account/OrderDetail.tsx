@@ -11,6 +11,7 @@ import { useToast } from "@/features/toast";
 import { date, isPositive } from "@/utils/format";
 import { useSeo } from "@/hooks/useSeo";
 import type { OrderDetail as OD } from "@/types";
+import { QrPayment } from "@/components/checkout/QrPayment";
 
 const CANCEL_REASONS = ["Ordered by mistake", "Found a better price", "Delivery is taking too long", "Want to change size or colour", "Other"];
 const RETURN_REASONS: [string, string][] = [["size_issue", "Size or fit issue"], ["damaged", "Item arrived damaged"], ["wrong_item", "Received the wrong item"], ["quality_issue", "Quality not as expected"], ["not_as_described", "Looks different from photos"], ["changed_mind", "Changed my mind"], ["other", "Other"]];
@@ -55,7 +56,7 @@ export function OrderBody({ o, onChanged, guestKey }: { o: OD; onChanged: (o: OD
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3"><h2 className="text-[28px] tabular">{o.order_number}</h2><StatusBadge status={o.status} label={o.status_label} /></div>
-          <p className="mt-1 text-sm text-kajal-500">Placed {date(o.placed_at, "long")} · {o.payment_method === "cod" ? "Cash on Delivery" : "Paid online"} · payment {o.payment_status.replace(/_/g, " ")}</p>
+          <p className="mt-1 text-sm text-kajal-500">Placed {date(o.placed_at, "long")} · {o.payment_method === "upi_qr" ? "UPI QR" : o.payment_method === "cod" ? "Cash on Delivery" : "Online payment"} · payment {o.payment_status.replace(/_/g, " ")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {o.can_pay && <Button onClick={retryPay} loading={paying}>Pay <Money value={o.grand_total} /></Button>}
@@ -69,7 +70,7 @@ export function OrderBody({ o, onChanged, guestKey }: { o: OD; onChanged: (o: OD
         </div>
       </div>
 
-      {o.status === "payment_pending" && <Alert tone="warning">Payment hasn't been completed for this order yet{o.payments.at(-1)?.error_description ? ` (${o.payments.at(-1)!.error_description})` : ""}. Your items are held for you — complete payment to confirm.</Alert>}
+      {o.payment_method === "upi_qr" ? <QrPayment order={o} orderKey={guestKey} onChanged={onChanged} /> : o.status === "payment_pending" && <Alert tone="warning">Payment hasn't been completed for this order yet{o.payments.at(-1)?.error_description ? ` (${o.payments.at(-1)!.error_description})` : ""}. Your items are held for you — complete payment to confirm.</Alert>}
       {o.cancellation_reason && ["cancelled", "cancellation_requested", "refund_initiated", "refunded"].includes(o.status) && <Alert tone="info">Cancellation reason: {o.cancellation_reason}</Alert>}
 
       {!["payment_pending"].includes(o.status) && <div className="card p-6"><OrderTimeline order={o} /></div>}
@@ -136,7 +137,7 @@ export function OrderBody({ o, onChanged, guestKey }: { o: OD; onChanged: (o: OD
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={o.can_cancel ? "Cancel this order?" : "Request cancellation"} size="sm"
         footer={<><Button variant="ghost" onClick={() => setCancelOpen(false)}>Keep order</Button><Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>{o.can_cancel ? "Cancel order" : "Send request"}</Button></>}>
         <Select label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} options={CANCEL_REASONS.map((r) => ({ value: r, label: r }))} />
-        <p className="mt-4 text-sm text-kajal-500">{o.payment_status === "paid" ? "A full refund will go back to your original payment method within 5–7 business days." : "No payment has been taken for this order."}{!o.can_cancel && " Your order is already packed, so our team will confirm the cancellation."}</p>
+        <p className="mt-4 text-sm text-kajal-500">{o.payment_method === "upi_qr" ? "If you have paid by QR, contact the store to arrange a manual refund. Refunds are not automatic." : o.payment_status === "paid" ? "A full refund will go back to your original payment method within 5–7 business days." : "No payment has been taken for this order."}{!o.can_cancel && " Your order is already packed, so our team will confirm the cancellation."}</p>
       </Modal>
 
       <Modal open={returnOpen} onClose={() => setReturnOpen(false)} title="Return or replace items" size="lg"

@@ -65,7 +65,7 @@ function OrderView({ o }: { o: AdminOrderDetail }) {
     const paid = o.payment_status === "paid";
     const r = await confirm({
       title: `Cancel order ${o.order_number}?`, confirmLabel: "Cancel order", danger: true,
-      body: <>Stock is released back to inventory{paid ? <> and the paid amount (<strong>{rupees(remaining)}</strong>) is refunded automatically</> : ""}. The customer is emailed.
+      body: <>Stock is released back to inventory{paid ? <> and the paid amount (<strong>{rupees(remaining)}</strong>) {o.payment_method === "upi_qr" ? "will need to be refunded manually" : "is refunded automatically"}</> : ""}. The customer is emailed.
         {paid && !can("refunds:write") && <Alert tone="warning" className="mt-3">This order is paid, so cancelling it issues a refund — only an administrator can do this.</Alert>}</>,
       reason: { label: "Reason", required: true, minLength: 3, placeholder: "e.g. Customer asked by phone" },
     });
@@ -74,7 +74,7 @@ function OrderView({ o }: { o: AdminOrderDetail }) {
   const doResolve = async (approve: boolean) => {
     const r = await confirm({
       title: approve ? "Approve the cancellation?" : "Decline the cancellation?", confirmLabel: approve ? "Approve and cancel" : "Decline request", danger: approve,
-      body: approve ? "The order is cancelled, stock is released and any payment is refunded." : `The order returns to its previous status. Customer's reason: “${o.cancellation_reason ?? "—"}”`,
+      body: approve ? (o.payment_method === "upi_qr" ? "The order is cancelled and stock is released. Any QR payment must be refunded manually." : "The order is cancelled, stock is released and any payment is refunded.") : `The order returns to its previous status. Customer's reason: “${o.cancellation_reason ?? "—"}”`,
       reason: { label: "Note", placeholder: "Optional note for the history" },
     });
     if (r.ok) resolve.mutate({ approve, note: r.reason });
@@ -88,7 +88,7 @@ function OrderView({ o }: { o: AdminOrderDetail }) {
         sub={<span className="flex flex-wrap items-center gap-2">
           <StatusBadge status={o.status} />
           <StatusBadge status={o.payment_status} label={`Payment ${o.payment_status.replace(/_/g, " ")}`} />
-          <span>Placed {date(o.placed_at, "long")} · {o.payment_method === "cod" ? "Cash on delivery" : "Online payment"}</span>
+          <span>Placed {date(o.placed_at, "long")} · {o.payment_method === "upi_qr" ? "UPI QR" : o.payment_method === "cod" ? "Cash on delivery" : "Online payment"}</span>
         </span>}
         actions={<>
           <Button variant="ghost" size="sm" onClick={() => download("packing-slip")} loading={dl === "packing-slip"}><Printer className="h-4 w-4" aria-hidden />Packing slip</Button>
@@ -163,11 +163,12 @@ function OrderView({ o }: { o: AdminOrderDetail }) {
               <div className="mt-2 flex items-baseline justify-between border-t border-gold-200/50 pt-2">
                 <span className="font-medium">Grand total</span><span className="font-display text-2xl tabular">{rupees(t.grand_total)}</span>
               </div>
-              {Number(t.refunded_total) > 0 && <KeyVal k="Refunded" v={<span className="text-kumkum">−{rupees(t.refunded_total)}</span>} />}
+              {Number(t.refunded_total) > 0 && <KeyVal k={o.payment_status === "refund_pending" ? "Refund pending" : "Refunded"} v={<span className="text-kumkum">−{rupees(t.refunded_total)}</span>} />}
             </dl>
           </Panel>
 
           <ShipmentsPanel o={o} write={write} />
+          <QrReviewPanel o={o} />
           <PaymentsPanel o={o} />
           <HistoryPanel o={o} />
         </div>
@@ -256,6 +257,29 @@ function ShipmentsPanel({ o, write }: { o: AdminOrderDetail; write: boolean }) {
   );
 }
 
+function QrReviewPanel({ o }: { o: AdminOrderDetail }) {
+  const { can } = useAuth();
+  const confirm = useConfirm();
+  const receipt = useOrderMutation(o.id, (reference: string) => adminApi.confirmQrPayment(o.id, reference), "QR payment confirmed");
+  const refund = useOrderMutation(o.id, (v: { id: number; reference: string }) => adminApi.completeManualRefund(o.id, v.id, v.reference), "Manual refund recorded");
+  if (o.payment_method !== "upi_qr") return null;
+  return <Panel title="Manual UPI payment">
+    <p className="text-sm">Transaction reference: <strong>{o.qr_payment?.reference ?? "Not submitted yet"}</strong></p>
+    {o.status === "payment_pending" && <p className="mt-2 text-sm text-kajal-500">Check your bank or UPI statement for the exact amount of {rupees(o.grand_total)}. The customer's reference alone is not proof of receipt.</p>}
+    {can("settings:write") && o.status === "payment_pending" && o.qr_payment?.status === "qr_review" && <Button className="mt-4" size="sm" loading={receipt.isPending} onClick={async () => {
+      const r = await confirm({ title: "Confirm UPI funds received?", body: `Verify that ${rupees(o.grand_total)} reached your account with reference ${o.qr_payment?.reference}. This marks the order paid and allows fulfilment.`, confirmLabel: "I verified receipt" });
+      if (r.ok) receipt.mutate(o.qr_payment!.reference!);
+    }}>Confirm payment received</Button>}
+    {o.refunds.filter((r) => r.status === "pending").map((r) => <div key={r.id} className="mt-4 rounded-xl border border-gold-200 p-4">
+      <p className="text-sm">Manual refund required: <strong>{rupees(r.amount)}</strong>. Send the refund through your bank or UPI app, then record it here.</p>
+      {can("refunds:write") && <Button className="mt-3" size="sm" variant="outline" loading={refund.isPending} onClick={async () => {
+        const result = await confirm({ title: "Record completed refund?", body: `Only continue after sending ${rupees(r.amount)} back to the customer.`, confirmLabel: "Record refund", reason: { label: "Refund transaction reference", required: true, minLength: 6 } });
+        if (result.ok) refund.mutate({ id: r.id, reference: result.reason! });
+      }}>Record completed refund</Button>}
+    </div>)}
+  </Panel>;
+}
+
 function PaymentsPanel({ o }: { o: AdminOrderDetail }) {
   if (!o.payments.length && !o.refunds.length) return null;
   return (
@@ -275,7 +299,7 @@ function PaymentsPanel({ o }: { o: AdminOrderDetail }) {
                 </td>
                 <td className="px-3 py-2.5"><StatusBadge status={p.status} /></td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-kajal-500">{date(p.captured_at ?? p.created_at, "long")}</td>
-                <td className="px-5 py-2.5 text-right tabular">{rupees(p.amount)}{Number(p.amount_refunded) > 0 && <span className="block text-xs text-kumkum">−{rupees(p.amount_refunded)} refunded</span>}</td>
+                <td className="px-5 py-2.5 text-right tabular">{rupees(p.amount)}{Number(p.amount_refunded) > 0 && <span className="block text-xs text-kumkum">−{rupees(p.amount_refunded)} {p.status === "refund_pending" ? "refund pending" : "refunded"}</span>}</td>
               </tr>
             ))}
             {o.refunds.map((r) => (
@@ -427,7 +451,7 @@ function RefundModal({ o, remaining, onClose }: { o: AdminOrderDetail; remaining
         <p className="text-sm text-kajal-700">Paid {rupees(o.totals.grand_total)} · already refunded {rupees(o.totals.refunded_total)} · <strong>refundable {rupees(remaining)}</strong></p>
         <Input label="Amount (₹)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={`${remaining.toFixed(2)} (full remaining)`} hint="Leave blank to refund the full remaining amount." />
         <Textarea label="Reason" required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Item damaged in transit" />
-        <p className="text-xs text-kajal-500">The refund goes back to the original payment method via Razorpay. This can't be undone.</p>
+        <p className="text-xs text-kajal-500">{o.payment_method === "upi_qr" ? "This creates a pending manual refund. Send the money back through your bank or UPI app, then record the refund transaction reference on this order." : "The refund goes back to the original payment method via Razorpay. This can't be undone."}</p>
         {err && <p role="alert" className="text-sm text-kumkum">{err}</p>}
       </form>
     </Modal>

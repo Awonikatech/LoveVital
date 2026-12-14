@@ -1,4 +1,5 @@
 from datetime import timedelta
+from sqlalchemy.orm import object_session
 
 from app.core.database import utcnow
 from app.core.money import from_paise
@@ -108,13 +109,18 @@ def order_detail(o: Order, *, admin: bool = False) -> dict:
         "can_return": o.status == "delivered" and window_open,
         "can_pay": o.status == "payment_pending" and o.payment_method == "razorpay" and o.payment_status != "paid",
         "can_review": o.status in ("delivered", "return_requested", "returned"),
-        "invoice_available": o.payment_status in ("paid", "partially_refunded", "refunded") or o.payment_method == "cod",
+        "invoice_available": o.payment_status in ("paid", "partially_refunded", "refunded", "refund_pending") or o.payment_method == "cod",
     })
     if admin:
         d["allowed_transitions"] = [{"value": s, "label": STATUS_LABELS[s]} for s in allowed_next(o)]
         d["notes"] = [{"id": n.id, "author": n.author_name, "body": n.body, "at": n.created_at.isoformat()} for n in o.notes]
         d["user_id"] = o.user_id
         d["idempotency_key"] = o.idempotency_key
+    db = object_session(o)
+    if db:
+        from app.services import manual_payment_service, payment_options
+        d["qr_payment"] = manual_payment_service.qr_details(db, o)
+        d["can_pay"] = d["can_pay"] and payment_options.available(db)["gateway_enabled"]
     return d
 
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Lock, Truck, Banknote, CreditCard, Check, Plus, ShieldCheck } from "lucide-react";
+import { Lock, Truck, Banknote, CreditCard, Check, Plus, ShieldCheck, QrCode } from "lucide-react";
 import { storeApi } from "@/services/store";
 import { errorCode, errorMessage } from "@/services/api";
 import { Alert, Button, Checkbox, EmptyState, Input, Money, PageSpinner, Spinner, Textarea } from "@/components/ui";
@@ -60,7 +60,7 @@ export default function Checkout() {
   const placedRef = useRef(false);
   const [addressId, setAddressId] = useState<number | "new" | null>(null);
   const [methodId, setMethodId] = useState<number | undefined>();
-  const [payment, setPayment] = useState<"razorpay" | "cod">("razorpay");
+  const [payment, setPayment] = useState<"razorpay" | "cod" | "upi_qr" | "">("");
   const [placing, setPlacing] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -89,18 +89,22 @@ export default function Checkout() {
 
   const quote = useQuery({
     queryKey: ["quote", dPin, methodId, payment, cart?.totals.grand_total, cart?.totals.coupon?.code, cart?.item_count, user?.id, dEmail],
-    queryFn: () => storeApi.validateCheckout({ pin_code: dPin, shipping_method_id: methodId, payment_method: payment, email: user ? undefined : dEmail || undefined }),
+    queryFn: () => storeApi.validateCheckout({ pin_code: dPin, shipping_method_id: methodId, payment_method: payment || "cod", email: user ? undefined : dEmail || undefined }),
     enabled: !!cart && cart.items.length > 0,
     placeholderData: (p) => p,
+    refetchInterval: 15_000,
   });
   const q = quote.data;
+  const options = q?.payment_options;
+  const availablePayments = [options?.gateway_enabled ? "razorpay" : null, options?.qr_enabled ? "upi_qr" : null, options?.cod_enabled && q?.cod_available ? "cod" : null].filter(Boolean);
+  const paymentAvailable = !!payment && availablePayments.includes(payment);
   const methods = q?.delivery?.methods ?? [];
   useEffect(() => {
     if (methods.length && !methods.some((m) => m.id === methodId)) setMethodId(methods[0].id);
   }, [methods, methodId]);
   useEffect(() => {
-    if (q && payment === "cod" && !q.cod_available) setPayment("razorpay");
-  }, [q?.cod_available]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (q && !paymentAvailable) setPayment((availablePayments[0] ?? "") as typeof payment);
+  }, [q, paymentAvailable]); // eslint-disable-line react-hooks/exhaustive-deps
   // A changed cart is a new purchase intent → new idempotency key.
   useEffect(() => { idemKey.current = uuid(); }, [cart?.item_count, cart?.totals.grand_total]);
 
@@ -110,6 +114,7 @@ export default function Checkout() {
 
   const placeOrder = form.handleSubmit(async (v) => {
     setServerError(null);
+    if (!paymentAvailable) { setServerError("No payment method is available for this order. Please contact the store."); return; }
     if (!user && !v.email) { form.setError("email", { message: "Enter your email for order updates" }); return; }
     if (addressId !== "new" && !selected) { setServerError("Choose a delivery address"); return; }
     setPlacing(true);
@@ -129,7 +134,7 @@ export default function Checkout() {
       placedRef.current = true;
       const refreshCart = () => { qc.invalidateQueries({ queryKey: ["cart"] }); qc.invalidateQueries({ queryKey: ["addresses"] }); };
       const key = order.order_key;
-      if (order.payment_method === "cod") {
+      if (order.payment_method !== "razorpay") {
         refreshCart();
         nav(`/payment/${order.order_number}?status=placed${key ? `&key=${key}` : ""}`, { replace: true });
         return;
@@ -236,17 +241,23 @@ export default function Checkout() {
 
           <Step n={4} title="Payment">
             <div className="space-y-3" role="radiogroup" aria-label="Payment method">
-              <label className={cn("flex cursor-pointer items-start gap-4 rounded-2xl border p-4", payment === "razorpay" ? "border-kajal ring-1 ring-kajal" : "border-kajal-300/50 hover:border-gold-500")}>
+              {options?.gateway_enabled && <label className={cn("flex cursor-pointer items-start gap-4 rounded-2xl border p-4", payment === "razorpay" ? "border-kajal ring-1 ring-kajal" : "border-kajal-300/50 hover:border-gold-500")}>
                 <input type="radio" name="pay" className="mt-1 accent-[#2A1A1F]" checked={payment === "razorpay"} onChange={() => setPayment("razorpay")} />
                 <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-gold-600" aria-hidden />
                 <span><span className="font-medium">Pay online</span><span className="mt-0.5 block text-sm text-kajal-500">UPI, cards, net banking and wallets via Razorpay</span></span>
-              </label>
-              <label className={cn("flex items-start gap-4 rounded-2xl border p-4", !q?.cod_available ? "cursor-not-allowed opacity-60" : "cursor-pointer", payment === "cod" ? "border-kajal ring-1 ring-kajal" : "border-kajal-300/50 hover:border-gold-500")}>
+              </label>}
+              {options?.qr_enabled && <label className={cn("flex cursor-pointer items-start gap-4 rounded-2xl border p-4", payment === "upi_qr" ? "border-kajal ring-1 ring-kajal" : "border-kajal-300/50 hover:border-gold-500")}>
+                <input type="radio" name="pay" className="mt-1 accent-[#2A1A1F]" checked={payment === "upi_qr"} onChange={() => setPayment("upi_qr")} />
+                <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-gold-600" aria-hidden />
+                <span><span className="font-medium">Pay by UPI QR code</span><span className="mt-0.5 block text-sm text-kajal-500">Place your order to see the QR code. Payment is confirmed after the store checks your transaction.</span></span>
+              </label>}
+              {options?.cod_enabled && <label className={cn("flex items-start gap-4 rounded-2xl border p-4", !q?.cod_available ? "cursor-not-allowed opacity-60" : "cursor-pointer", payment === "cod" ? "border-kajal ring-1 ring-kajal" : "border-kajal-300/50 hover:border-gold-500")}>
                 <input type="radio" name="pay" className="mt-1 accent-[#2A1A1F]" disabled={!q?.cod_available} checked={payment === "cod"} onChange={() => setPayment("cod")} />
                 <Banknote className="mt-0.5 h-5 w-5 shrink-0 text-gold-600" aria-hidden />
                 <span><span className="font-medium">Cash on Delivery</span>
                   <span className="mt-0.5 block text-sm text-kajal-500">{q?.cod_available ? `Pay when it arrives · ₹${Number(q.cod_fee)} fee` : q?.cod_unavailable_reason ?? "Enter your PIN code to check availability"}</span></span>
-              </label>
+              </label>}
+              {q && availablePayments.length === 0 && <Alert tone="warning">No payment methods are currently available for this order. Please contact the store.</Alert>}
             </div>
             <Textarea className="mt-5" label="Order note (optional)" placeholder="Gift message or delivery instructions" rows={2} {...form.register("note")} />
           </Step>
@@ -269,8 +280,8 @@ export default function Checkout() {
             </ul>
             <div className="mt-5 border-t border-gold-200/50 pt-5"><CouponBox totals={totals!} onChange={() => quote.refetch()} /></div>
             <div className={cn("mt-5 transition-opacity", quote.isFetching && "opacity-60")}>{totals && <TotalsBreakdown totals={totals} codSelected={payment === "cod"} />}</div>
-            <Button type="submit" size="lg" block className="mt-6" loading={placing} disabled={blocking.length > 0 || !serviceable || (!!q && !cart?.can_checkout)}>
-              {payment === "cod" ? "Place order" : <>Pay <Money value={totals?.grand_total} /></>}
+            <Button type="submit" size="lg" block className="mt-6" loading={placing} disabled={!paymentAvailable || quote.isError || blocking.length > 0 || !serviceable || (!!q && !cart?.can_checkout)}>
+              {payment === "upi_qr" ? "Place order & pay by QR" : payment === "cod" || !payment ? "Place order" : <>Pay <Money value={totals?.grand_total} /></>}
             </Button>
             <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-kajal-400"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><span>By placing this order you agree to our <Link to="/pages/terms" className="underline">terms</Link> and <Link to="/pages/return-policy" className="underline">return policy</Link>. Card details are handled by Razorpay and never touch our servers.</span></p>
           </div>
