@@ -62,7 +62,7 @@ class Order(IdMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     previous_status: Mapped[str | None] = mapped_column(String(30))
     payment_status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False, index=True)
-    payment_method: Mapped[str] = mapped_column(String(20), nullable=False)  # razorpay | cod
+    payment_method: Mapped[str] = mapped_column(String(20), nullable=False)  # razorpay | cod | upi_qr
     currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)
     subtotal_mrp: Mapped[Decimal] = mapped_column(Money, nullable=False)
     subtotal: Mapped[Decimal] = mapped_column(Money, nullable=False)  # sum of sale prices

@@ -9,6 +9,7 @@ import { useAuth } from "@/features/auth";
 import { useSeo } from "@/hooks/useSeo";
 import { date } from "@/utils/format";
 import { errorMessage as errorMessageSafe } from "@/services/api";
+import { QrPayment } from "@/components/checkout/QrPayment";
 
 export default function PaymentResult() {
   useSeo({ title: "Order status", noindex: true });
@@ -24,7 +25,7 @@ export default function PaymentResult() {
   const [retryErr, setRetryErr] = useState<string | null>(null);
   const [polls, setPolls] = useState(0);
 
-  const order = useQuery({ queryKey: ["order", orderNumber, key], queryFn: () => storeApi.order(orderNumber, key) });
+  const order = useQuery({ queryKey: ["order", orderNumber, key], queryFn: () => storeApi.order(orderNumber, key), refetchInterval: (q) => q.state.data?.payment_method === "upi_qr" && q.state.data.status === "payment_pending" ? 15_000 : false });
   const o = order.data;
   const paid = o?.payment_status === "paid";
   const pendingVerification = !!o && hinted === "paid" && !paid && o.status === "payment_pending";
@@ -52,6 +53,8 @@ export default function PaymentResult() {
   if (order.isError || !o) return <div className="container-site py-24"><ErrorState message="We couldn't find that order." onRetry={() => order.refetch()} /></div>;
 
   const placedCod = o.payment_method === "cod" && o.status !== "cancelled";
+  const manualQr = o.payment_method === "upi_qr";
+  const qrPending = manualQr && o.status === "payment_pending";
   const success = paid || placedCod;
   const detailsLink = user ? `/account/orders/${o.order_number}` : `/track?order=${o.order_number}`;
 
@@ -60,20 +63,24 @@ export default function PaymentResult() {
       {modal}
       <div className="text-center">
         {success ? <CheckCircle2 className="mx-auto h-14 w-14 text-leaf" strokeWidth={1.4} aria-hidden />
-          : pendingVerification ? <Clock className="mx-auto h-14 w-14 text-gold-500" strokeWidth={1.4} aria-hidden />
+          : pendingVerification || qrPending ? <Clock className="mx-auto h-14 w-14 text-gold-500" strokeWidth={1.4} aria-hidden />
           : <XCircle className="mx-auto h-14 w-14 text-kumkum" strokeWidth={1.4} aria-hidden />}
         <h1 className="mt-5 text-[34px] leading-tight sm:text-[42px]">
-          {success ? (placedCod && !paid ? "Order placed" : "Thank you — payment received") : pendingVerification ? "Confirming your payment" : o.status === "cancelled" ? "This order was cancelled" : "Payment not completed"}
+          {success ? (placedCod && !paid ? "Order placed" : "Thank you — payment received") : qrPending ? (o.qr_payment?.status === "qr_review" ? "Your payment is awaiting review" : "Complete your UPI payment") : pendingVerification ? "Confirming your payment" : o.status === "cancelled" ? "This order was cancelled" : "Payment not completed"}
         </h1>
         <p className="mx-auto mt-3 max-w-lg text-kajal-500">
           {success ? <>Order <strong className="font-medium text-kajal">{o.order_number}</strong> is confirmed. A confirmation has been sent to {o.email}.</>
+            : qrPending ? <>Order <strong>{o.order_number}</strong> is saved. Your payment must be verified by the store before your order is confirmed.</>
+            : manualQr ? "Please contact the store about any payment or refund for this order. QR payments are checked and refunded manually."
             : pendingVerification ? "Your bank has responded and we're verifying the payment with Razorpay. This usually takes a few seconds — please don't pay again."
             : o.status === "cancelled" ? (o.cancellation_reason ?? "") + " Any amount debited will be refunded automatically."
             : <>Your order <strong className="font-medium text-kajal">{o.order_number}</strong> is saved and your items are held for a short while. {sp.get("msg") ? `Reason: ${sp.get("msg")!.replace(/\.$/, "")}.` : ""} If money was debited, it will be refunded automatically.</>}
         </p>
       </div>
 
-      {!success && o.status === "payment_pending" && !pendingVerification && (
+      {qrPending && <QrPayment order={o} orderKey={key} onChanged={(updated) => { qc.setQueryData(["order", orderNumber, key], updated); qc.invalidateQueries({ queryKey: ["orders"] }); }} />}
+
+      {!success && o.can_pay && !pendingVerification && (
         <div className="mx-auto mt-8 flex max-w-sm flex-col gap-3">
           {retryErr && <Alert tone="error">{retryErr}</Alert>}
           <Button size="lg" onClick={retry} loading={retrying}>Retry payment of <Money value={o.grand_total} /></Button>
@@ -85,7 +92,7 @@ export default function PaymentResult() {
         <div className="flex flex-wrap justify-between gap-4 border-b border-gold-200/50 pb-5 text-sm">
           <div><p className="text-kajal-500">Order number</p><p className="mt-0.5 font-medium tabular">{o.order_number}</p></div>
           <div><p className="text-kajal-500">Placed on</p><p className="mt-0.5">{date(o.placed_at)}</p></div>
-          <div><p className="text-kajal-500">Payment</p><p className="mt-0.5">{o.payment_method === "cod" ? "Cash on Delivery" : "Online"} · {o.payment_status.replace(/_/g, " ")}</p></div>
+          <div><p className="text-kajal-500">Payment</p><p className="mt-0.5">{manualQr ? "UPI QR" : o.payment_method === "cod" ? "Cash on Delivery" : "Online"} · {o.payment_status.replace(/_/g, " ")}</p></div>
           {o.estimated_delivery_date && success && <div><p className="text-kajal-500">Estimated delivery</p><p className="mt-0.5">{date(o.estimated_delivery_date)}</p></div>}
         </div>
         <ul className="divide-y divide-gold-200/40">

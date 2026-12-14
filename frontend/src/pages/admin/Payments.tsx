@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, ExternalLink, FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { adminApi, type GatewayMode, type GatewayPayload, type GatewaySettings } from "@/services/admin";
-import { FieldGrid, PageHeader, Panel, QueryState, useConfirm } from "@/components/admin/kit";
+import { FieldGrid, PageHeader, Panel, QueryState, Switch, useConfirm } from "@/components/admin/kit";
 import { useAdminMutation } from "@/components/admin/hooks";
 import { Alert, Badge, Button, Input } from "@/components/ui";
 import { useToast } from "@/features/toast";
 import { cn } from "@/utils/cn";
+import type { PaymentOptions } from "@/types";
+import { errorMessage } from "@/services/api";
 
 const MODES: { id: GatewayMode; label: string; icon: typeof Zap; hint: string }[] = [
   { id: "mock", label: "Simulator", icon: FlaskConical, hint: "No Razorpay page. A local stand-in for development only." },
@@ -18,10 +20,57 @@ export default function Payments() {
   const q = useQuery({ queryKey: ["admin", "payment-gateway"], queryFn: adminApi.paymentGateway });
   return (
     <div>
-      <PageHeader title="Payments" sub="Razorpay gateway used for card, UPI, net banking and wallet payments at checkout." />
-      <QueryState q={q} what="Payment settings">{(s) => <GatewayForm s={s} />}</QueryState>
+      <PageHeader title="Payments" sub="Choose how customers pay: Razorpay, cash on delivery, or your UPI QR code." />
+      <QueryState q={q} what="Payment settings">{(s) => <div className="space-y-8"><PaymentOptionsForm options={s.options} /><GatewayForm s={s} /></div>}</QueryState>
     </div>
   );
+}
+
+function PaymentOptionsForm({ options }: { options: PaymentOptions }) {
+  const [values, setValues] = useState(options);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setValues(options); }, [options]);
+  const save = useAdminMutation(() => adminApi.savePaymentOptions(values), {
+    invalidate: [["admin", "payment-gateway"], ["settings"], ["quote"]], success: "Checkout payment options saved",
+  });
+  const upload = async (file?: File) => {
+    if (!file) return;
+    setUploading(true); setError(null);
+    try {
+      const { url } = await adminApi.uploadPaymentQr(file);
+      setValues((v) => ({ ...v, qr_image_url: url }));
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setUploading(false); }
+  };
+  return <Panel title="Checkout payment options">
+    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+      <div>
+        <Switch label="Enable Razorpay payment gateway" checked={values.gateway_enabled} onChange={(v) => setValues({ ...values, gateway_enabled: v })} />
+        <p className="mt-1 text-sm text-kajal-500">Turn off to hide Pay online and stop new Razorpay payment attempts. Saved keys are kept; existing payment confirmations and refunds still work.</p>
+      </div>
+      <div>
+        <Switch label="Enable Cash on Delivery" checked={values.cod_enabled} onChange={(v) => setValues({ ...values, cod_enabled: v })} />
+        <p className="mt-1 text-sm text-kajal-500">Product, delivery method, PIN code and order value rules still apply.</p>
+      </div>
+      <div>
+        <Switch label="Enable UPI QR payments" checked={values.qr_enabled} onChange={(v) => setValues({ ...values, qr_enabled: v })} />
+        <p className="mt-1 text-sm text-kajal-500">Customers scan your QR, pay the exact order total and submit a transaction reference. An administrator must verify receipt before fulfilment.</p>
+      </div>
+      <Input label="QR payee / business name" value={values.qr_payee_name} maxLength={120} onChange={(e) => setValues({ ...values, qr_payee_name: e.target.value })} />
+      <div>
+        <label htmlFor="payment-qr-upload" className="label">Payment QR image</label>
+        <input id="payment-qr-upload" type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading || save.isPending} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} className="block w-full text-sm" />
+        <p className="mt-2 text-xs text-kajal-500">Upload a clear PNG, JPEG or WebP of your payment QR code, then save these options.</p>
+        {uploading && <p role="status" className="mt-2 text-sm">Uploading QR image…</p>}
+        {values.qr_image_url && <div className="mt-3"><img src={values.qr_image_url} alt="Payment QR preview" className="max-h-72 max-w-full rounded-xl border bg-white p-3 object-contain" /><Button className="mt-2" size="sm" variant="ghost" onClick={() => setValues({ ...values, qr_image_url: "", qr_enabled: false })}>Remove QR image</Button></div>}
+      </div>
+      {values.qr_enabled && !values.qr_image_url && <Alert tone="warning">Upload your payment QR image before enabling this option.</Alert>}
+      {!values.gateway_enabled && !values.cod_enabled && !values.qr_enabled && <Alert tone="warning">All payment methods are off. Customers cannot place new orders.</Alert>}
+      {error && <Alert tone="error">{error}</Alert>}
+      <Button type="submit" loading={save.isPending} disabled={uploading || (values.qr_enabled && !values.qr_image_url) || JSON.stringify(values) === JSON.stringify(options)}>Save checkout payment options</Button>
+    </form>
+  </Panel>;
 }
 
 function GatewayForm({ s }: { s: GatewaySettings }) {
@@ -67,7 +116,8 @@ function GatewayForm({ s }: { s: GatewaySettings }) {
     <form onSubmit={submit} className="space-y-6">
       <Alert tone={s.mode === "mock" ? "warning" : s.mode === "live" ? "success" : "info"}>
         <span className="flex flex-wrap items-center gap-2">
-          Currently active: <Badge tone={s.mode === "live" ? "success" : s.mode === "test" ? "info" : "warning"}>{MODES.find((m) => m.id === s.mode)!.label}</Badge>
+          Gateway: <Badge tone={s.options.gateway_enabled ? "success" : "neutral"}>{s.options.gateway_enabled ? "On" : "Off"}</Badge>
+          <Badge tone={s.mode === "live" ? "success" : s.mode === "test" ? "info" : "warning"}>{MODES.find((m) => m.id === s.mode)!.label}</Badge>
           {s.mode !== "mock" && <span className="font-mono text-xs">{s.key_id}</span>}
           <span className="text-kajal-500">· {s.source === "admin" ? "set in this panel" : "from the server's .env file"}</span>
         </span>

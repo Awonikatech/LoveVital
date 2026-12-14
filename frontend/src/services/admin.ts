@@ -4,7 +4,7 @@
  */
 import axios from "axios";
 import { api } from "@/services/api";
-import type { OrderDetail, OrderSummary, Paginated } from "@/types";
+import type { OrderDetail, OrderSummary, Paginated, PaymentOptions } from "@/types";
 
 export type Money = string;
 type Params = Record<string, string | number | boolean | null | undefined>;
@@ -203,6 +203,7 @@ export interface CmsPageRow { id: number; slug: string; title: string; body: str
 export interface SettingRow { key: string; value: any; description: string; is_public: boolean }
 export type GatewayMode = "mock" | "test" | "live";
 export interface GatewaySettings {
+  options: PaymentOptions;
   mode: GatewayMode; source: "admin" | "env"; key_id: string;
   key_secret_set: boolean; key_secret_hint: string | null; webhook_secret_set: boolean; webhook_secret_hint: string | null;
   webhook_url: string; webhook_events: string[]; production: boolean;
@@ -299,6 +300,10 @@ export const adminApi = {
   settings: () => g<SettingRow[]>("/settings"),
   saveSettings: (values: Record<string, unknown>) => put<{ ok: boolean }>("/settings", { values }),
   paymentGateway: () => g<GatewaySettings>("/payment-gateway"),
+  savePaymentOptions: (body: PaymentOptions) => put<GatewaySettings>("/payment-gateway/options", body),
+  uploadPaymentQr: (file: File) => upload<{ url: string }>("/payment-gateway/qr-image", file),
+  confirmQrPayment: (id: number, reference: string) => post<AdminOrderDetail>(`/orders/${id}/qr-payment/confirm`, { reference }),
+  completeManualRefund: (id: number, refundId: number, reference: string) => post<AdminOrderDetail>(`/orders/${id}/refunds/${refundId}/confirm`, { reference }),
   savePaymentGateway: (body: GatewayPayload) => put<GatewaySettings>("/payment-gateway", body),
   testPaymentGateway: (body: GatewayPayload) => post<{ ok: boolean; message: string }>("/payment-gateway/test", body),
   resetPaymentGateway: () => del<GatewaySettings>("/payment-gateway"),

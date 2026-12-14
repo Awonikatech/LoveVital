@@ -26,7 +26,7 @@ from app.models import (
     ReturnRequest,
     User,
 )
-from app.services import cart_service, catalog_service, inventory_service, shipping_service
+from app.services import cart_service, catalog_service, inventory_service, shipping_service, payment_options
 from app.services.common import get_setting
 
 # ------------------------------------------------------------------ state machine
@@ -92,7 +92,7 @@ def transition(db: Session, order: Order, to: str, *, actor: User | None, note: 
         raise Conflict("Order cannot be processed until payment is confirmed", code="payment_required")
     if to == "shipped" and not any(s.tracking_number for s in order.shipments):
         raise Conflict("Add a shipment with a tracking number before marking as shipped", code="shipment_required")
-    if to == "refund_initiated" and order.payment_status not in ("paid", "partially_refunded", "refunded"):
+    if to == "refund_initiated" and order.payment_status not in ("paid", "partially_refunded", "refunded", "refund_pending"):
         raise Conflict("Nothing to refund: order was never paid", code="not_paid")
     if to == "payment_confirmed" and order.payment_status != "paid":
         raise Conflict("Payment has not been verified", code="payment_required")
@@ -174,6 +174,8 @@ def checkout_quote(db: Session, cart: Cart, *, user: User | None, email: str | N
         m = shipping_service.get_method(db, shipping_method_id)
         if not m.is_cod_allowed:
             cod_ok, cod_reason = False, f"Cash on Delivery isn't available with {m.name}"
+    if not payment_options.available(db)["cod_enabled"]:
+        cod_ok, cod_reason = False, "Cash on Delivery is currently unavailable"
     return {
         "totals": cart_service.serialize_totals(result),
         "issues": [{"item_id": i.item_id, "code": i.code, "message": i.message} for i in issues],
@@ -181,6 +183,7 @@ def checkout_quote(db: Session, cart: Cart, *, user: User | None, email: str | N
         "cod_available": cod_ok,
         "cod_unavailable_reason": cod_reason,
         "cod_fee": f"{D(get_setting(db, 'cod_fee', '49')):.2f}",
+        "payment_options": payment_options.available(db),
         "_result": result,
         "_issues": issues,
     }
@@ -202,8 +205,9 @@ def create_order(db: Session, *, cart: Cart, user: User | None, email: str, phon
         key = None
     if not cart.items:
         raise ValidationFailed("Your cart is empty", code="empty_cart")
-    if payment_method not in ("razorpay", "cod"):
+    if payment_method not in ("razorpay", "cod", "upi_qr"):
         raise ValidationFailed("Unsupported payment method")
+    payment_options.require_enabled(db, payment_method)
 
     ship_pin = shipping_address.pin_code if isinstance(shipping_address, Address) else shipping_address["pin_code"]
     rule = shipping_service.pin_rule(db, ship_pin)
@@ -222,14 +226,14 @@ def create_order(db: Session, *, cart: Cart, user: User | None, email: str, phon
         raise ValidationFailed(quote["cod_unavailable_reason"] or "COD not available", code="cod_unavailable")
     if coupon_code and not result.coupon_applied:
         raise ValidationFailed(result.coupon_message or "Coupon could not be applied", code="coupon_invalid")
-    if result.grand_total < D("1.00") and payment_method == "razorpay":
+    if result.grand_total < D("1.00") and payment_method != "cod":
         raise ValidationFailed("Order total must be at least ₹1", code="amount_too_low")
 
     processing = max(it.variant.product.processing_days for it in cart.items)
     dispatch, _, latest = shipping_service.estimate_dates(method, rule, processing)
     order = Order(
         order_number=_order_number(db), user_id=user.id if user else None, email=email.lower(), phone=phone,
-        status="payment_pending" if payment_method == "razorpay" else "order_placed",
+        status="order_placed" if payment_method == "cod" else "payment_pending",
         payment_status="pending", payment_method=payment_method, currency=settings.PAYMENT_CURRENCY,
         subtotal_mrp=result.subtotal_mrp, subtotal=result.subtotal, item_discount_total=result.item_discount,
         promotion_discount=result.promotion_discount, coupon_discount=result.coupon_discount,
@@ -280,6 +284,9 @@ def create_order(db: Session, *, cart: Cart, user: User | None, email: str, phon
         db.add(Payment(order_id=order.id, provider="cod", mode="cod", method="cod", amount_paise=to_paise(order.grand_total),
                        currency=order.currency, status="cod_pending", attempts=0, amount_refunded_paise=0))
         inventory_service.commit(db, order)
+    elif payment_method == "upi_qr":
+        from app.services.manual_payment_service import create_qr_payment
+        create_qr_payment(db, order)
     cart.status = "converted"
     db.flush()
     return order, True
@@ -327,7 +334,7 @@ def cancel(db: Session, order: Order, *, actor: User | None, reason: str, actor_
         inventory_service.restock_order(db, order, "cancellation", actor, note=f"Order {order.order_number} cancelled")
     reverse_coupon(db, order)
     for p in order.payments:
-        if p.status in ("created", "cod_pending"):
+        if p.status in ("created", "cod_pending", "qr_pending", "qr_review"):
             p.status = "cancelled"
     if order.payment_status == "paid":
         from app.services import payment_service

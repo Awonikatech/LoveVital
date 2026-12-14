@@ -26,6 +26,8 @@ def get_public_settings(db: Session = Depends(get_db)):
 
     data = public_settings(db)
     data["payment_mode"] = get_gateway(db).mode
+    from app.services.payment_options import available
+    data["payment_options"] = available(db)
     return data
 
 

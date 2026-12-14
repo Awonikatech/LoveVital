@@ -73,6 +73,8 @@ def _sanitize(payload: dict | None) -> dict | None:
 
 # ------------------------------------------------------------------ create
 def create_payment_order(db: Session, order: Order) -> dict:
+    from app.services.payment_options import require_enabled
+    require_enabled(db, "razorpay")
     order = db.scalar(select(Order).where(Order.id == order.id).with_for_update())
     if order.payment_method != "razorpay":
         raise Conflict("This order is not an online-payment order")
@@ -358,7 +360,10 @@ def _refund_payment(db: Session, order: Order, payment: Payment, amount_paise: i
                     status="pending", reason=reason[:300], initiated_by_id=actor.id if actor else None)
     db.add(refund)
     db.flush()
-    if payment.provider == "cod":
+    if payment.provider == "upi_qr":
+        # The store must send the refund outside this application and then confirm it.
+        refund.status = "pending"
+    elif payment.provider == "cod":
         # COD refunds are paid out manually (bank transfer/UPI) by the finance team.
         refund.status, refund.processed_at = "processed", utcnow()
     else:
@@ -378,10 +383,12 @@ def _refund_payment(db: Session, order: Order, payment: Payment, amount_paise: i
         if r.get("status") == "processed":
             refund.status, refund.processed_at = "processed", utcnow()
     payment.amount_refunded_paise += amount_paise
-    payment.status = "refunded" if payment.amount_refunded_paise >= payment.amount_paise else "partially_refunded"
+    payment.status = "refund_pending" if payment.provider == "upi_qr" else (
+        "refunded" if payment.amount_refunded_paise >= payment.amount_paise else "partially_refunded")
     if affects_order:
         order.refunded_total = q(order.refunded_total + from_paise(amount_paise))
-        order.payment_status = "refunded" if payment.amount_refunded_paise >= payment.amount_paise else "partially_refunded"
+        order.payment_status = "refund_pending" if payment.provider == "upi_qr" else (
+            "refunded" if payment.amount_refunded_paise >= payment.amount_paise else "partially_refunded")
     db.flush()
     from app.services.notification_service import queue_order_email
 

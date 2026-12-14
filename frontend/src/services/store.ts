@@ -1,7 +1,7 @@
 import { api, csrfHeaders } from "./api";
 import type {
   Address, AddressInput, Banner, Cart, CategoryNode, DeliveryEstimate, OrderDetail, OrderSummary, Paginated, PaymentOrder,
-  ProductCard, ProductDetail, ProductList, PublicSettings, TokenResponse, User,
+  ProductCard, ProductDetail, ProductList, PublicSettings, TokenResponse, User, PaymentOptions,
 } from "@/types";
 
 const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
@@ -55,12 +55,13 @@ export const storeApi = {
 
   // checkout & orders
   validateCheckout: (body: { email?: string; pin_code?: string; shipping_method_id?: number; payment_method: string; coupon_code?: string | null }) =>
-    d(api.post<{ totals: Cart["totals"]; issues: Cart["issues"]; delivery: DeliveryEstimate | null; cod_available: boolean;
+    d(api.post<{ totals: Cart["totals"]; issues: Cart["issues"]; delivery: DeliveryEstimate | null; cod_available: boolean; payment_options: PaymentOptions;
       cod_unavailable_reason: string | null; cod_fee: string; cart: Cart }>("/checkout/validate", body)),
   checkout: (body: Record<string, unknown>, idempotencyKey: string) =>
     d(api.post<{ created: boolean; order: OrderDetail }>("/checkout", body, { headers: { "Idempotency-Key": idempotencyKey } })),
   orders: (page = 1) => d(api.get<Paginated<OrderSummary>>("/orders", { params: { page } })),
   order: (ref: string, key?: string) => d(api.get<OrderDetail>(`/orders/${ref}`, { params: { key } })),
+  submitQrPayment: (ref: string, reference: string, order_key?: string) => d(api.post<OrderDetail>(`/orders/${ref}/qr-payment`, { reference, order_key })),
   lookupOrder: (order_number: string, email: string) => d(api.post<OrderDetail>("/orders/lookup", { order_number, email })),
   cancelOrder: (ref: string, reason: string, key?: string) => d(api.post<{ message: string; order: OrderDetail }>(`/orders/${ref}/cancel`, { reason }, { params: { key } })),
   requestReturn: (ref: string, body: { return_type: string; reason: string; details?: string; items: { order_item_id: number; quantity: number }[] }) =>

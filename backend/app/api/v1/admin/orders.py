@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db, utcnow
 from app.core.deps import request_ip, require_permission
 from app.core.errors import Conflict, NotFound, ValidationFailed
-from app.models import Order, OrderAddress, OrderNote, ReturnRequest, Shipment, User
+from app.models import Order, OrderAddress, OrderNote, Payment, PaymentEvent, Refund, ReturnRequest, Shipment, User
 from app.services import fulfilment_service, invoice_service, order_service, payment_service
 from app.services.common import audit
 from app.services.notification_service import queue_order_email
@@ -102,6 +102,45 @@ def get_order(oid: int, user: User = Depends(require_permission("orders:read")),
 class StatusIn(BaseModel):
     status: str
     note: str | None = Field(default=None, max_length=300)
+
+
+class QrConfirmIn(BaseModel):
+    reference: str = Field(min_length=6, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+@router.post("/orders/{oid}/qr-payment/confirm")
+def confirm_qr_payment(oid: int, body: QrConfirmIn, request: Request,
+                        user: User = Depends(require_permission("settings:write")), db: Session = Depends(get_db)):
+    from app.services.manual_payment_service import confirm_receipt
+    o = _order(db, oid, lock=True)
+    confirm_receipt(db, o, user, body.reference, request_ip(request))
+    db.commit()
+    return order_detail(o, admin=True)
+
+
+@router.post("/orders/{oid}/refunds/{rid}/confirm")
+def confirm_manual_refund(oid: int, rid: int, body: QrConfirmIn, request: Request,
+                          user: User = Depends(require_permission("refunds:write")), db: Session = Depends(get_db)):
+    o = _order(db, oid, lock=True)
+    refund = db.scalar(select(Refund).where(Refund.id == rid, Refund.order_id == oid).with_for_update())
+    payment = db.get(Payment, refund.payment_id) if refund else None
+    if not refund or not payment or payment.provider != "upi_qr":
+        raise NotFound("Manual QR refund not found")
+    if refund.status == "processed":
+        return order_detail(o, admin=True)
+    if refund.status != "pending":
+        raise Conflict("This refund cannot be confirmed")
+    refund.status, refund.processed_at = "processed", utcnow()
+    payment.status = "refunded" if payment.amount_refunded_paise >= payment.amount_paise else "partially_refunded"
+    o.payment_status = payment.status
+    db.add(PaymentEvent(payment_id=payment.id, event_id=f"qr-refund:{refund.id}", event_type="qr.refunded",
+                        source="admin", payload={"reference": body.reference}, processing_result="processed",
+                        processed_at=utcnow()))
+    audit(db, user, "payment.qr_refunded", "order", o.id,
+          {"refund_id": refund.id, "reference": body.reference}, request_ip(request))
+    payment_service._maybe_mark_refunded(db, o)
+    db.commit()
+    return order_detail(o, admin=True)
 
 
 @router.post("/orders/{oid}/status")

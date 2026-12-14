@@ -194,7 +194,16 @@ export interface OrderAddress {
   pin_code: string; country: string; gstin: string | null;
 }
 
+export interface PaymentOptions {
+  gateway_enabled: boolean; cod_enabled: boolean; qr_enabled: boolean; qr_image_url: string; qr_payee_name: string;
+}
+
+export interface QrPaymentDetails {
+  image_url: string; payee_name: string; expires_at: string; status: string; reference?: string; submitted_at?: string;
+}
+
 export interface OrderDetail extends OrderSummary {
+  qr_payment?: QrPaymentDetails | null;
   phone: string | null; currency: string; items: OrderItem[];
   totals: { subtotal_mrp: Money; subtotal: Money; item_discount: Money; promotion_discount: Money; coupon_discount: Money;
     coupon_code: string | null; shipping_charge: Money; cod_charge: Money; tax_total: Money; grand_total: Money; refunded_total: Money };

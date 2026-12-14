@@ -59,6 +59,13 @@ This page summarises conventions and the main endpoints (105 in total).
 | POST | `/payments/razorpay/webhook` | `X-Razorpay-Signature`, `X-Razorpay-Event-Id` |
 | GET | `/payments/status/{ref}` | for the pending screen |
 | POST | `/payments/razorpay/mock-checkout` | **mock mode only** |
+| POST | `/orders/{ref}/qr-payment` | `{reference, order_key?}`; submit a QR transaction reference for manual review |
+
+Checkout accepts `payment_method` values `razorpay`, `cod`, and `upi_qr`. Quotes include `payment_options`
+(`gateway_enabled`, `cod_enabled`, `qr_enabled`, `qr_image_url`, `qr_payee_name`). Disabled methods are rejected
+when placing an order; turning Razorpay off also blocks new gateway payment attempts for existing orders.
+Payment verification callbacks and refunds continue to work. QR orders stay unpaid until an administrator
+confirms actual receipt; customer submissions do not mark orders paid.
 
 ## Account
 
@@ -77,6 +84,9 @@ This page summarises conventions and the main endpoints (105 in total).
 | Customers | `GET /customers`, `GET/PATCH /customers/{id}` |
 | Coupons & promotions | `/coupons` CRUD, `/coupons/{id}/redemptions`, `/promotions` CRUD |
 | Shipping | `/shipping/methods` CRUD, `/shipping/pincodes` (search, upsert, delete) |
+| Payment options | `PUT /payment-gateway/options`, `POST /payment-gateway/qr-image` (multipart `file`); `settings:write` required |
+| QR verification | `POST /orders/{id}/qr-payment/confirm` with `{reference}`; `settings:write` required |
+| Manual QR refunds | `POST /orders/{id}/refunds/{refund_id}/confirm` with `{reference}` after sending the refund externally; `refunds:write` required |
 | Content | `/banners` CRUD, `/pages`, `PUT /pages/{slug}`, `GET/PUT /settings`, `GET /newsletter?format=csv` |
 | Audit | `GET /audit-logs` |
 

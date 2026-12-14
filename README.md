@@ -61,6 +61,9 @@ npm install
 npm run dev                                # http://localhost:5173 (proxies /api, /static, /media to :8000)
 ```
 
+If port 8000 is already used by another app, run LoveVital's API with `--port 8001` and set
+`VITE_PROXY_TARGET=http://127.0.0.1:8001` in the root `.env`. Vite reads this file for both development and preview.
+
 Useful commands:
 
 | Task | Command |
@@ -102,6 +105,26 @@ rate limiting, and full browser journeys on desktop and mobile.
 ---
 
 ## Razorpay
+
+### Checkout payment options
+
+Open **Admin → Payments** (`/admin/payments`) to independently turn Razorpay, COD and UPI QR payments on or off.
+Save changes with **Save checkout payment options**. Turning Razorpay off hides online checkout and blocks new
+gateway payment attempts, while keeping saved credentials, in-flight payment confirmations and refunds working.
+COD still follows the product, shipping method, PIN code and order value rules under Admin → Shipping.
+
+For direct UPI payments, upload your payment QR image (PNG, JPEG or WebP), enter the payee name, enable
+**UPI QR payments** and save. Until an image is uploaded, QR payments cannot be enabled. A customer places an
+order, sees the QR and exact total, pays in their UPI app and submits the transaction reference / UTR. The
+order stays **Payment Pending**. After checking the exact amount and reference in your bank account, open
+**Admin → Orders → the order → Manual UPI payment → Confirm payment received**. A submitted reference is
+never treated as proof of payment, and the same reference cannot be used for another order.
+
+QR orders without a submitted reference expire after `PENDING_ORDER_TTL_HOURS` (24 hours by default).
+Submitted references keep their inventory hold until an administrator verifies or cancels the order.
+Existing QR orders keep the QR image and payee details shown when placed; changing or disabling the option
+affects new orders. QR refunds require a manual bank/UPI transfer followed by **Record completed refund**
+on the order. The application does not send these transfers.
 
 | Mode | Use for | Keys |
 |---|---|---|

@@ -34,6 +34,9 @@ def _render(order: Order, template: str, extra: dict) -> tuple[str, str]:
         subject = f"Refund initiated for {order.order_number}"
         body = (f"We've initiated a refund of ₹{extra.get('amount')} for order {order.order_number}. "
                 "It usually reaches your original payment method within 5–7 business days.")
+        if order.payment_method == "upi_qr":
+            body = (f"A manual refund of ₹{extra.get('amount')} is pending for order {order.order_number}. "
+                    "Our team will arrange the transfer directly. Contact the store for details; no automatic refund has been sent.")
     elif template == "order_delivered":
         subject = f"Delivered: {order.order_number}"
         body = f"Your order has been delivered. We hope you love it! Leave a review: {link}"

@@ -160,6 +160,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
 }
 
 const STATUS_TONE: Record<string, Parameters<typeof Badge>[0]["tone"]> = {
+  qr_pending: "warning", qr_review: "info", refund_pending: "warning",
   order_placed: "info", payment_pending: "warning", payment_confirmed: "info", processing: "info", packed: "info", shipped: "gold",
   out_for_delivery: "gold", delivered: "success", cancellation_requested: "warning", cancelled: "neutral", return_requested: "warning",
   returned: "neutral", refund_initiated: "warning", refunded: "neutral", delivery_failed: "sale",
